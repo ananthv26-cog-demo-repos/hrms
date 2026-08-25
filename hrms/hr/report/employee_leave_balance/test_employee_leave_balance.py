@@ -90,6 +90,7 @@ class TestEmployeeLeaveBalance(HRMSTestSuite):
 				"leave_type": "_Test Leave Type",
 				"employee": self.employee_id,
 				"employee_name": "test_emp_leave_balance@example.com",
+				"branch": None,
 				"leaves_allocated": flt(allocation1.new_leaves_allocated + allocation2.new_leaves_allocated),
 				"leaves_expired": flt(allocation1.new_leaves_allocated),
 				"opening_balance": flt(0),
@@ -294,6 +295,37 @@ class TestEmployeeLeaveBalance(HRMSTestSuite):
 		)
 		report = execute(filters)
 		self.assertEqual(len(report[1]), 1)
+
+	@assign_holiday_list("_Test Emp Balance Holiday List", "_Test Company")
+	def test_consolidate_by_branch(self):
+		frappe.get_doc(test_records[0]).insert()
+
+		branch = frappe.get_doc({"doctype": "Branch", "branch": "_Test Leave Balance Branch"})
+		branch.insert(ignore_if_duplicate=True)
+
+		second_employee = make_employee("test_emp_leave_balance_branch@example.com", company="_Test Company")
+		for employee in (self.employee_id, second_employee):
+			frappe.db.set_value("Employee", employee, "branch", branch.name)
+
+		allocation = make_allocation_record(
+			employee=self.employee_id, from_date=self.year_start, to_date=self.year_end
+		)
+		make_allocation_record(employee=second_employee, from_date=self.year_start, to_date=self.year_end)
+
+		filters = frappe._dict(
+			{
+				"from_date": allocation.from_date,
+				"to_date": allocation.to_date,
+				"consolidate_by": "Branch",
+			}
+		)
+		rows = execute(filters)[1]
+
+		summary = rows[0]
+		self.assertEqual(summary.branch, branch.name)
+		self.assertEqual(summary.indent, 0)
+		self.assertEqual(summary.leaves_allocated, flt(allocation.new_leaves_allocated * 2))
+		self.assertTrue(all(row.indent == 2 for row in rows[1:]))
 
 	def test_employee_permission_filter(self):
 		make_employee("test_emp_leave_balance_other@example.com", company="_Test Company")
