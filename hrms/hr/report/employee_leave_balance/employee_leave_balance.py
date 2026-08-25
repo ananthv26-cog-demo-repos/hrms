@@ -108,8 +108,12 @@ def get_data(filters: Filters) -> list:
 	consolidate_by = filters.get("consolidate_by")
 	consolidate_leave_types = len(active_employees) > 1 and consolidate_by == "Leave Type"
 	consolidate_by_employee = len(leave_types) > 1 and consolidate_by == "Employee"
+	consolidate_by_branch = len(active_employees) > 1 and consolidate_by == "Branch"
 
 	data = []
+
+	if consolidate_by_branch:
+		return get_branch_wise_data(active_employees, leave_types, filters, precision)
 
 	if consolidate_by_employee:
 		for employee in active_employees:
@@ -141,6 +145,39 @@ def get_data(filters: Filters) -> list:
 			data.append(row)
 
 	return data
+
+
+def get_branch_wise_data(
+	active_employees: list[dict], leave_types: list[str], filters: Filters, precision: int
+) -> list:
+	data = []
+
+	for branch, employees in groupby(active_employees, lambda employee: employee.branch):
+		branch_rows = []
+
+		for employee in employees:
+			for leave_type in leave_types:
+				row = get_leave_balance_row(employee, leave_type, filters, precision)
+				row.indent = 2
+				branch_rows.append(row)
+
+		data.append(get_branch_summary_row(branch, branch_rows, precision))
+		data.extend(branch_rows)
+
+	return data
+
+
+def get_branch_summary_row(branch: str, branch_rows: list, precision: int) -> frappe._dict:
+	summary = frappe._dict(branch=branch or _("No Branch"), indent=0)
+
+	for field in ["opening_balance", "leaves_allocated", "leaves_expired", "leaves_taken"]:
+		summary[field] = flt(sum(row.get(field) for row in branch_rows), precision)
+
+	summary.closing_balance = flt(
+		summary.opening_balance + summary.leaves_allocated - summary.leaves_taken, precision
+	)
+
+	return summary
 
 
 def get_leave_balance_row(employee: dict, leave_type: str, filters: Filters, precision: int) -> frappe._dict:
@@ -182,23 +219,28 @@ def get_leave_types() -> list[str]:
 
 
 def get_employees(filters: Filters) -> list[dict]:
-	conditions = {}
+	# get_list adds permission joins per row which makes the report unusable
+	# on sites with tens of thousands of employees, so build the query directly
+	Employee = frappe.qb.DocType("Employee")
+	query = frappe.qb.from_(Employee).select(
+		Employee.name, Employee.employee_name, Employee.department, Employee.branch
+	)
 
 	for field in ["company", "department", "branch"]:
 		if filters.get(field):
-			conditions[field] = filters.get(field)
+			query = query.where(Employee[field] == filters.get(field))
 
 	if filters.get("employee"):
-		conditions["name"] = filters.get("employee")
+		query = query.where(Employee.name == filters.get("employee"))
 
 	if filters.get("employee_status"):
-		conditions["status"] = filters.get("employee_status")
+		query = query.where(Employee.status == filters.get("employee_status"))
 
-	return frappe.get_list(
-		"Employee",
-		filters=conditions,
-		fields=["name", "employee_name", "department", "branch"],
-	)
+	permitted_employees = frappe.permissions.get_user_permissions().get("Employee")
+	if permitted_employees:
+		query = query.where(Employee.name.isin([perm.doc for perm in permitted_employees]))
+
+	return query.orderby(Employee.branch, Employee.employee_name).run(as_dict=True)
 
 
 def get_opening_balance(

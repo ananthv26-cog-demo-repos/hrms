@@ -68,7 +68,7 @@ frappe.query_reports["Employee Leave Balance"] = {
 			fieldname: "consolidate_by",
 			label: __("Consolidate By"),
 			fieldtype: "Select",
-			options: "\nLeave Type\nEmployee",
+			options: "\nLeave Type\nEmployee\nBranch",
 			default: "Leave Type",
 			depends_on: "eval: !doc.employee",
 		},
